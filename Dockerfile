@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/golang:1.25-alpine AS build
+FROM public.ecr.aws/docker/library/golang:1.27-alpine AS build
 
 ARG RELEASE
 ARG COMMIT
