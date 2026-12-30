@@ -17,7 +17,8 @@ spec:
     spec:
       containers:
       - name: webby
-        image: ghcr.io/undeadops/webby:main-b7ef09
+        image: ghcr.io/undeadops/webby:latest
+        imagePullPolicy: Always
         command: ["webby"]
         ports:
         - containerPort: 5000
