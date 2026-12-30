@@ -2,48 +2,71 @@ name: Release
 
 on:
   push:
-    branches:
-      - 'main'
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      -
-        name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-      -
-        name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-      -
-        name: Checkout
+      - name: Checkout
         uses: actions/checkout@v7
-      -
-        name: Login to GitHub Container Registry
+        with:
+          fetch-depth: 0
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Compute image tags and version info
+        id: meta
+        run: |
+          COMMIT=$(git rev-parse --short HEAD)
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$(date -u +'%Y-%m-%d_%H:%M:%S')" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"          # e.g. v1.2.3
+            VERSION_NUM="${VERSION#v}"                 # e.g. 1.2.3
+            MAJOR_MINOR=$(echo "$VERSION_NUM" | cut -d. -f1,2)  # e.g. 1.2
+            echo "release=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
+            TAGS="${REGISTRY}/${IMAGE_NAME}:${VERSION_NUM}"
+            # rolling major.minor tag alongside the exact version
+            TAGS="${TAGS},${REGISTRY}/${IMAGE_NAME}:v${MAJOR_MINOR}"
+            # latest only moves to the highest semver tag in the repo
+            HIGHEST=$(git tag -l 'v*' | sort -V | tail -1)
+            if [[ "${VERSION}" == "${HIGHEST}" ]]; then
+              TAGS="${TAGS},${REGISTRY}/${IMAGE_NAME}:latest"
+            fi
+          else
+            echo "release=main-${COMMIT}" >> "$GITHUB_OUTPUT"
+            TAGS="${REGISTRY}/${IMAGE_NAME}:main-${COMMIT}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v4
         with:
-          registry: ghcr.io
+          registry: ${{ env.REGISTRY }}
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      -
-        name: datetime
-        id: date
-        run: echo "date=$(date +'%Y-%m-%d_%H:%M:%S')" >> "$GITHUB_OUTPUT"
-      -
-        name: sha
-        uses: benjlevesque/short-sha@v5.0
-        id: short-sha
-        with:
-          length: 6
-      -
-        name: Build and push
-        uses: elgohr/Publish-Docker-Github-Action@v5
-        with:
-          name: undeadops/webby
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-          platforms: linux/amd64,linux/arm64
-          buildargs: "BUILD_TIME=${{ steps.date.outputs.date }},COMMIT=${{ steps.short-sha.outputs.sha }},RELEASE=main-${{steps.short-sha.outputs.sha}}"
-          tags: "main-${{ steps.short-sha.outputs.sha }}"
 
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            RELEASE=${{ steps.meta.outputs.release }}
+            COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_TIME=${{ steps.meta.outputs.timestamp }}
